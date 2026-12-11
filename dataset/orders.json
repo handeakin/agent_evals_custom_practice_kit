@@ -1,0 +1,322 @@
+[
+ {
+  "id": "ORD-1001",
+  "product": "noise-cancelling headphones",
+  "quantity": 2,
+  "unit_price": 131.79,
+  "tax_rate": 0.05,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1002",
+  "product": "smart speaker",
+  "quantity": 1,
+  "unit_price": 122.73,
+  "tax_rate": 0.05,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1003",
+  "product": "27in monitor",
+  "quantity": 1,
+  "unit_price": 35.73,
+  "tax_rate": 0.0925,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1004",
+  "product": "27in monitor",
+  "quantity": 1,
+  "unit_price": 180.38,
+  "tax_rate": 0.05,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1005",
+  "product": "wireless mouse",
+  "quantity": 2,
+  "unit_price": 205.12,
+  "tax_rate": 0.05,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1006",
+  "product": "router",
+  "quantity": 4,
+  "unit_price": 24.42,
+  "tax_rate": 0.07,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1007",
+  "product": "smart speaker",
+  "quantity": 2,
+  "unit_price": 99.07,
+  "tax_rate": 0.07,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1008",
+  "product": "wireless mouse",
+  "quantity": 5,
+  "unit_price": 104.94,
+  "tax_rate": 0.07,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1009",
+  "product": "router",
+  "quantity": 5,
+  "unit_price": 207.7,
+  "tax_rate": 0.08,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1010",
+  "product": "smart speaker",
+  "quantity": 1,
+  "unit_price": 184.52,
+  "tax_rate": 0.07,
+  "status": "cancelled"
+ },
+ {
+  "id": "ORD-1011",
+  "product": "smart speaker",
+  "quantity": 4,
+  "unit_price": 250.72,
+  "tax_rate": 0.0925,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1012",
+  "product": "portable SSD",
+  "quantity": 3,
+  "unit_price": 102.23,
+  "tax_rate": 0.07,
+  "status": "shipped"
+ },
+ {
+  "id": "ORD-1013",
+  "product": "wireless mouse",
+  "quantity": 5,
+  "unit_price": 102.38,
+  "tax_rate": 0.0925,
+  "status": "delivered"
+ },
+ {
+  "id": "ORD-1014",
+  "product": "portable SSD",
+  "quantity": 3,
+  "unit_price": 198.39,
+  "tax_rate": 0.05,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1015",
+  "product": "smart speaker",
+  "quantity": 4,
+  "unit_price": 60.3,
+  "tax_rate": 0.08,
+  "status": "shipped"
+ },
+ {
+  "id": "ORD-1016",
+  "product": "portable SSD",
+  "quantity": 4,
+  "unit_price": 21.19,
+  "tax_rate": 0.05,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1017",
+  "product": "router",
+  "quantity": 3,
+  "unit_price": 114.78,
+  "tax_rate": 0.08,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1018",
+  "product": "portable SSD",
+  "quantity": 5,
+  "unit_price": 256.83,
+  "tax_rate": 0.05,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1019",
+  "product": "webcam",
+  "quantity": 4,
+  "unit_price": 225.78,
+  "tax_rate": 0.05,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1020",
+  "product": "webcam",
+  "quantity": 5,
+  "unit_price": 317.85,
+  "tax_rate": 0.0925,
+  "status": "delivered"
+ },
+ {
+  "id": "ORD-1021",
+  "product": "laptop stand",
+  "quantity": 3,
+  "unit_price": 16.02,
+  "tax_rate": 0.0925,
+  "status": "delivered"
+ },
+ {
+  "id": "ORD-1022",
+  "product": "mechanical keyboard",
+  "quantity": 5,
+  "unit_price": 45.42,
+  "tax_rate": 0.05,
+  "status": "shipped"
+ },
+ {
+  "id": "ORD-1023",
+  "product": "webcam",
+  "quantity": 2,
+  "unit_price": 238.63,
+  "tax_rate": 0.0925,
+  "status": "cancelled"
+ },
+ {
+  "id": "ORD-1024",
+  "product": "portable SSD",
+  "quantity": 1,
+  "unit_price": 60.74,
+  "tax_rate": 0.0925,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1025",
+  "product": "webcam",
+  "quantity": 2,
+  "unit_price": 263.8,
+  "tax_rate": 0.08,
+  "status": "cancelled"
+ },
+ {
+  "id": "ORD-1026",
+  "product": "noise-cancelling headphones",
+  "quantity": 4,
+  "unit_price": 306.85,
+  "tax_rate": 0.07,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1027",
+  "product": "mechanical keyboard",
+  "quantity": 2,
+  "unit_price": 81.14,
+  "tax_rate": 0.07,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1028",
+  "product": "portable SSD",
+  "quantity": 5,
+  "unit_price": 65.71,
+  "tax_rate": 0.08,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1029",
+  "product": "mechanical keyboard",
+  "quantity": 4,
+  "unit_price": 175.26,
+  "tax_rate": 0.08,
+  "status": "shipped"
+ },
+ {
+  "id": "ORD-1030",
+  "product": "smart speaker",
+  "quantity": 5,
+  "unit_price": 212.69,
+  "tax_rate": 0.05,
+  "status": "cancelled"
+ },
+ {
+  "id": "ORD-1031",
+  "product": "smart speaker",
+  "quantity": 4,
+  "unit_price": 132.8,
+  "tax_rate": 0.0925,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1032",
+  "product": "portable SSD",
+  "quantity": 4,
+  "unit_price": 28.36,
+  "tax_rate": 0.05,
+  "status": "shipped"
+ },
+ {
+  "id": "ORD-1033",
+  "product": "portable SSD",
+  "quantity": 2,
+  "unit_price": 43.19,
+  "tax_rate": 0.05,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1034",
+  "product": "USB-C hub",
+  "quantity": 5,
+  "unit_price": 56.04,
+  "tax_rate": 0.05,
+  "status": "delivered"
+ },
+ {
+  "id": "ORD-1035",
+  "product": "router",
+  "quantity": 1,
+  "unit_price": 30.87,
+  "tax_rate": 0.07,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1036",
+  "product": "laptop stand",
+  "quantity": 2,
+  "unit_price": 206.3,
+  "tax_rate": 0.08,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1037",
+  "product": "noise-cancelling headphones",
+  "quantity": 4,
+  "unit_price": 47.2,
+  "tax_rate": 0.0925,
+  "status": "cancelled"
+ },
+ {
+  "id": "ORD-1038",
+  "product": "portable SSD",
+  "quantity": 4,
+  "unit_price": 105.99,
+  "tax_rate": 0.07,
+  "status": "processing"
+ },
+ {
+  "id": "ORD-1039",
+  "product": "noise-cancelling headphones",
+  "quantity": 3,
+  "unit_price": 157.85,
+  "tax_rate": 0.07,
+  "status": "returned"
+ },
+ {
+  "id": "ORD-1040",
+  "product": "USB-C hub",
+  "quantity": 2,
+  "unit_price": 304.76,
+  "tax_rate": 0.08,
+  "status": "shipped"
+ }
+]
