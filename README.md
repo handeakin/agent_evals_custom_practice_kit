@@ -88,7 +88,7 @@ evals_practice/
 │   ├── metrics.py         # scoring functions (pure, no model calls)
 │   ├── cost.py            # token prices per model -> cost per run
 │   ├── trajectory.py      # read runs step by step (filter by diagnosis, case, category)
-│   └── compare.py         # (to write) diff two results files
+│   └── compare.py         # diff two runs: metric deltas, diagnosis moves, fixed/broken cases
 ├── results/               # <label>.json per eval run (git-ignored)
 ├── LOG.md                 # experiment log: baseline, failure analysis, changes, write-up
 ├── pyproject.toml
@@ -301,25 +301,45 @@ uv run --env-file .env python -m agent.main "Total for ORD-1010 with tax?"
 
 ## Comparing runs
 
-`eval/compare.py` is **yours to write** (part of the exercise). It should take two results
-files and show:
-
-1. **Config check**: warn if `model` or `dataset` differ (then the comparison is meaningless).
-2. **Metric deltas**: answer correct (mean ± stdev), trajectory OK, per category, cost per correct.
-3. **Diagnosis moves**: e.g. `crash 28 → 3`, `ok 20 → 41`.
-4. **Fixed and broken cases**: cases that went from failing to passing in a majority of runs, and the reverse. **Broken cases matter as much as fixed ones**: a change that fixes 10 and breaks 4 is not "+10".
-
-Until then, a quick look:
+`eval/compare.py` diffs two results files. It reads them only (no model calls, no API key).
 
 ```bash
-uv run python -c "
-import json, sys
-a, b = (json.load(open(f'results/{x}.json')) for x in sys.argv[1:3])
-for k in ['answer_correct_mean', 'trajectory_ok', 'cost_per_correct_usd']:
-    print(f'{k:24}', a['summary'][k], '->', b['summary'][k])
-print('diagnosis', a['summary']['diagnosis'], '->', b['summary']['diagnosis'], sep='\n')
-" baseline v1-strict-ids
+uv run python -m eval.compare gemma-baseline v1-strict-ids
+uv run python -m eval.compare gemma-baseline v1-strict-ids --all-cases   # also cases that only changed diagnosis
 ```
+
+It shows four things:
+
+1. **Settings check**: warns if `dataset`, `model`, `max_steps` or `temperature` differ
+   (then you're measuring that change too), or if either run has API errors.
+2. **Metric deltas**: every summary number side by side. The answer-correct change is labelled
+   **within noise** when it is smaller than the run-to-run stdev.
+3. **Diagnosis moves**: e.g. `crash 33 -> 3`, and error types (`IndexError 30 -> 0`).
+4. **Fixed and broken cases**: a case *passes* when its answer was right in a majority of its
+   runs. **Broken cases matter as much as fixed ones**: a change that fixes 10 and breaks 4
+   is not "+10". It ends with the `eval.trajectory` command to read exactly those cases.
+
+```
+                          gemma-baseline   v1-strict-ids   change
+1 Answer correct            58.0% ± 5.7%    91.4% ± 5.7%   +33.3 pts  bigger than the run-to-run stdev
+    order_status                   28.6%           85.7%   +57.1 pts
+...
+Diagnosis (runs):
+    crash              33 -> 3    -30
+    ok                 46 -> 73   +27
+Errors:   GraphRecursionError 3 -> 3  IndexError 30 -> 0
+
+Fixed (10): failing in most runs before, passing in most runs after
+    dev-02   order_status      0.0% -> 100.0%  crash crash crash  ->  ok ok ok
+...
+Broken (1): passing before, failing after   <- check these before keeping the change
+    dev-01   order_status    100.0% -> 0.0%    ok ok ok  ->  bad_final_answer bad_final_answer bad_final_answer
+
+Net: 10 fixed, 1 broken   (a fix that breaks other cases is not a free win)
+Read them: python -m eval.trajectory v1-strict-ids --id dev-02,...,dev-01
+```
+
+(Illustrative output; the "after" numbers are made up.)
 
 ## Reading failures
 
@@ -446,7 +466,8 @@ $0, but the paid-tier cost is still the right way to compare versions. A model m
 
 ### Evals: make the measurement better
 
-- **Write `eval/compare.py`** (see [Comparing runs](#comparing-runs)).
+- **Significance**: `compare.py` treats a change smaller than the stdev as noise. A paired test
+  per case (same case, before vs after) would be more precise with only 3 runs.
 - **Unit-test the scorers**: `tests/test_metrics.py` with hand-made runs for each diagnosis.
   A bug in a scorer silently corrupts every number after it.
 - **Stricter number check**: an answer listing several numbers passes if *any* matches. Try

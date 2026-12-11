@@ -54,7 +54,8 @@ and which only sometimes do. Then read the biggest diagnosis step by step with
 ## 3. Changes (one per row, in order)
 Write the prediction BEFORE you run. Run with a new label
 (`python -m eval.main --dataset dev --runs 3 --label <label>`), then fill the rest from
-`python -m eval.compare <before> <after>` (you write `eval/compare.py`).
+`python -m eval.compare <before> <after>`. Copy "Fixed / broken" from its last lines, and read
+the broken ones with the `eval.trajectory` command it prints before keeping the change.
 
 Kinds of change to consider: prompt version, tool code (input handling, "not found" results,
 access checks), tool descriptions, contract schemas (typed tool inputs/outputs, structured final
