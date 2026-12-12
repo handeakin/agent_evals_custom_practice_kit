@@ -1,5 +1,6 @@
 """Scoring functions. Pure: (case, what the agent did) -> pass/fail. No model calls."""
 
+import json
 import re
 
 NUMBER_TOLERANCE = 0.01  # "376.29" should match 376.2857...
@@ -99,8 +100,21 @@ def repeated_calls(calls: list[dict]) -> int:
     return repeats
 
 
+def call_failed(call: dict) -> bool:
+    """The tool raised (error field) or returned a contract error ({"ok": false, ...})."""
+    if call.get("error"):
+        return True
+    output = call.get("output")
+    if isinstance(output, str) and output.lstrip().startswith("{"):
+        try:
+            output = json.loads(output)
+        except ValueError:
+            return False
+    return isinstance(output, dict) and output.get("ok") is False
+
+
 def tool_errors(calls: list[dict]) -> int:
-    return sum(1 for call in calls if call.get("error"))
+    return sum(1 for call in calls if call_failed(call))
 
 
 # ---------- diagnosis: exactly one label per run ----------

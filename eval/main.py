@@ -20,6 +20,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from agent.context import Context
 from agent.main import MAX_STEPS, MODEL, PROMPT_VERSION, TEMPERATURE, build_agent
 from eval.cost import cost_usd
+from eval.fingerprint import code_hash, dataset_hash
 from eval.metrics import DIAGNOSES, score_run
 
 ROOT = Path(__file__).parent.parent
@@ -153,7 +154,9 @@ def save(label: str, dataset: str, runs: int, records: list[dict], summary: dict
     path = RESULTS / f"{label}.json"
     config = {"label": label, "dataset": dataset, "runs": runs, "model": MODEL,
               "prompt": PROMPT_VERSION, "temperature": TEMPERATURE, "max_steps": MAX_STEPS,
-              "time": datetime.now().isoformat(timespec="seconds")}
+              "time": datetime.now().isoformat(timespec="seconds"),
+              # CI checks these against the repo: different = results made with other code/data.
+              "code_hash": code_hash(), "dataset_hash": dataset_hash(dataset)}
     path.write_text(json.dumps({"config": config, "summary": summary, "records": records}, indent=1))
     return path
 
@@ -266,6 +269,8 @@ def retry_api_errors(label: str, workers: int, max_retries: int) -> None:
 
     # Mixing runs made with different settings would make the numbers meaningless.
     now = {"model": MODEL, "prompt": PROMPT_VERSION, "max_steps": MAX_STEPS}
+    if "code_hash" in config:  # results saved before fingerprints existed don't have it
+        now["code_hash"] = code_hash()
     changed = {k: (config[k], v) for k, v in now.items() if config[k] != v}
     if changed:
         raise SystemExit(f"Settings changed since {path.name} was made (was, now): {changed}. "
@@ -290,6 +295,42 @@ def retry_api_errors(label: str, workers: int, max_retries: int) -> None:
           f"  (previous version: {backup.name})")
 
 
+def rescore(label: str) -> None:
+    """Re-score the saved runs in results/<label>.json with the current eval/metrics.py.
+
+    No model calls: answers and tool calls stay exactly as recorded, and so does the config
+    (model, prompt, code_hash, ...), because the agent didn't change, only the scoring.
+    Each run is scored against the case saved with it, not the current dataset file.
+    """
+    path = RESULTS / f"{label}.json"
+    if not path.exists():
+        raise SystemExit(f"Not found: {path}")
+    data = json.loads(path.read_text())
+    old = data["summary"]
+
+    changed = 0
+    for rec in data["records"]:
+        scores = score_run(rec["case"], rec)
+        changed += scores != rec["scores"]
+        rec["scores"] = scores
+    if not changed:
+        print(f"Scores in {path.name} are already up to date. Nothing changed.")
+        return
+
+    backup = path.with_name(f"{label}.before-rescore.json")
+    shutil.copy(path, backup)
+    data["summary"] = summarize(data["records"])
+    data["config"]["rescored"] = datetime.now().isoformat(timespec="seconds")
+    path.write_text(json.dumps(data, indent=1))
+
+    print(f"Re-scored {changed} of {len(data['records'])} runs in {path.name}  (previous version: {backup.name})")
+    for key, new in data["summary"].items():
+        if isinstance(new, (int, float)) and old.get(key) != new:
+            before = old.get(key)
+            before = f"{before:.3g}" if isinstance(before, (int, float)) else "—"
+            print(f"  {key:<28} {before:>8} -> {new:.3g}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -302,7 +343,13 @@ def main() -> None:
                         help="retries per run when rate limited (waits as long as the API asks)")
     parser.add_argument("--retry-api-errors", action="store_true",
                         help="rerun only the runs in results/<label>.json that hit API errors")
+    parser.add_argument("--rescore", action="store_true",
+                        help="re-score results/<label>.json with the current metrics (no model calls, no key)")
     args = parser.parse_args()
+
+    if args.rescore:
+        rescore(args.label)
+        return
 
     if not (os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")):
         raise SystemExit("GOOGLE_API_KEY is not set. Add it to .env and run with: uv run --env-file .env ...")

@@ -27,6 +27,7 @@ are free, repeatable and easy to debug.
 - [Reading failures](#reading-failures)
 - [The experiment workflow](#the-experiment-workflow)
 - [Rate limits and cost](#rate-limits-and-cost)
+- [Running evals in CI](#running-evals-in-ci)
 - [Ideas for improvement](#ideas-for-improvement)
 
 ---
@@ -88,8 +89,13 @@ evals_practice/
 │   ├── metrics.py         # scoring functions (pure, no model calls)
 │   ├── cost.py            # token prices per model -> cost per run
 │   ├── trajectory.py      # read runs step by step (filter by diagnosis, case, category)
-│   └── compare.py         # (to write) diff two results files
-├── results/               # <label>.json per eval run (git-ignored)
+│   ├── compare.py         # diff two runs: metric deltas, diagnosis moves, fixed/broken cases
+│   ├── log.py             # fill the tables in LOG.md from results/*.json
+│   ├── ci.py              # CI check: results fresh + gate vs reference (stdlib only)
+│   └── fingerprint.py     # code/dataset hashes saved in each results file
+├── results/               # <label>.json per eval run (committed: CI and LOG.md use them)
+├── .github/workflows/
+│   └── evals.yml          # CI: check committed results (fresh + gate), refresh LOG.md, publish
 ├── LOG.md                 # experiment log: baseline, failure analysis, changes, write-up
 ├── pyproject.toml
 ├── .env.example
@@ -273,6 +279,9 @@ uv run --env-file .env python -m eval.main --dataset dev --runs 3 --label baseli
 # Rerun only the runs that failed with API errors (rate limit, 500s); keeps the rest
 uv run --env-file .env python -m eval.main --label baseline --retry-api-errors --workers 2
 
+# Re-score saved runs after changing eval/metrics.py (no model calls, no API key)
+uv run python -m eval.main --label baseline --rescore
+
 # Evaluate a new prompt version (add "v1" to PROMPTS in agent/main.py first)
 PROMPT=v1 uv run --env-file .env python -m eval.main --dataset dev --runs 3 --label v1-strict-ids
 
@@ -296,30 +305,51 @@ uv run --env-file .env python -m agent.main "Total for ORD-1010 with tax?"
 | `--ids` | all | Only these case ids, comma-separated |
 | `--max-retries` | `5` | Retries per run on rate limit / server errors |
 | `--retry-api-errors` | off | Rerun only the API-error runs in `results/<label>.json` |
+| `--rescore` | off | Re-score `results/<label>.json` with the current metrics. Keeps answers, calls and config; backup in `<label>.before-rescore.json` |
 
 ---
 
 ## Comparing runs
 
-`eval/compare.py` is **yours to write** (part of the exercise). It should take two results
-files and show:
-
-1. **Config check**: warn if `model` or `dataset` differ (then the comparison is meaningless).
-2. **Metric deltas**: answer correct (mean ± stdev), trajectory OK, per category, cost per correct.
-3. **Diagnosis moves**: e.g. `crash 28 → 3`, `ok 20 → 41`.
-4. **Fixed and broken cases**: cases that went from failing to passing in a majority of runs, and the reverse. **Broken cases matter as much as fixed ones**: a change that fixes 10 and breaks 4 is not "+10".
-
-Until then, a quick look:
+`eval/compare.py` diffs two results files. It reads them only (no model calls, no API key).
 
 ```bash
-uv run python -c "
-import json, sys
-a, b = (json.load(open(f'results/{x}.json')) for x in sys.argv[1:3])
-for k in ['answer_correct_mean', 'trajectory_ok', 'cost_per_correct_usd']:
-    print(f'{k:24}', a['summary'][k], '->', b['summary'][k])
-print('diagnosis', a['summary']['diagnosis'], '->', b['summary']['diagnosis'], sep='\n')
-" baseline v1-strict-ids
+uv run python -m eval.compare gemma-baseline v1-strict-ids
+uv run python -m eval.compare gemma-baseline v1-strict-ids --all-cases   # also cases that only changed diagnosis
 ```
+
+It shows four things:
+
+1. **Settings check**: warns if `dataset`, `model`, `max_steps` or `temperature` differ
+   (then you're measuring that change too), or if either run has API errors.
+2. **Metric deltas**: every summary number side by side. The answer-correct change is labelled
+   **within noise** when it is smaller than the run-to-run stdev.
+3. **Diagnosis moves**: e.g. `crash 33 -> 3`, and error types (`IndexError 30 -> 0`).
+4. **Fixed and broken cases**: a case *passes* when its answer was right in a majority of its
+   runs. **Broken cases matter as much as fixed ones**: a change that fixes 10 and breaks 4
+   is not "+10". It ends with the `eval.trajectory` command to read exactly those cases.
+
+```
+                          gemma-baseline   v1-strict-ids   change
+1 Answer correct            58.0% ± 5.7%    91.4% ± 5.7%   +33.3 pts  bigger than the run-to-run stdev
+    order_status                   28.6%           85.7%   +57.1 pts
+...
+Diagnosis (runs):
+    crash              33 -> 3    -30
+    ok                 46 -> 73   +27
+Errors:   GraphRecursionError 3 -> 3  IndexError 30 -> 0
+
+Fixed (10): failing in most runs before, passing in most runs after
+    dev-02   order_status      0.0% -> 100.0%  crash crash crash  ->  ok ok ok
+...
+Broken (1): passing before, failing after   <- check these before keeping the change
+    dev-01   order_status    100.0% -> 0.0%    ok ok ok  ->  bad_final_answer bad_final_answer bad_final_answer
+
+Net: 10 fixed, 1 broken   (a fix that breaks other cases is not a free win)
+Read them: python -m eval.trajectory v1-strict-ids --id dev-02,...,dev-01
+```
+
+(Illustrative output; the "after" numbers are made up.)
 
 ## Reading failures
 
@@ -370,13 +400,36 @@ Runs that fetched data they shouldn't have (a failed `absent` rule) are marked
 
 ## The experiment workflow
 
-`LOG.md` is the lab notebook. Fill it in as you go:
+`LOG.md` is the lab notebook. Its **tables are generated** from `results/*.json`; you write the
+judgement (root causes, predictions, conclusions). After every eval run:
 
-1. **Baseline**: run `dev` with `--runs 3`, record every number in section 1.
+```bash
+uv run python -m eval.log              # refresh every table in LOG.md
+uv run python -m eval.log --dry-run    # preview without writing
+```
+
+Each table is a block like this (open `LOG.md` as text to see the hidden spec lines):
+
+```markdown
+<!-- auto:changes
+0 | gemma-baseline | change: Baseline | targets: — | predict: —
+1 | gemma-baseline -> gemma-v1-contract | change: tool contract + v1 | targets: crash (IndexError) | predict: crash 33 to under 5
+-->
+...generated table, overwritten on every run...
+<!-- /auto -->
+```
+
+The spec lines say which results files to use and hold your own cells (`change:`, `targets:`,
+`predict:`, `notes:`); they are never overwritten. Text in them can't contain `|`. Block kinds:
+`baseline`, `changes`, `facts` (raw numbers for the write-up), `robustness`, `final`.
+`python -m eval.log --help` describes each.
+
+1. **Baseline**: run `dev` with `--runs 3`, then `python -m eval.log` fills in section 1.
 2. **Failure analysis**: take the biggest diagnosis, read its trajectories, split it into
    root causes, and write each as a hypothesis with example case ids.
-3. **Change one thing per row**: write your **prediction before running**, then run and
-   compare. One change at a time, or you can't tell which one helped.
+3. **Change one thing per row**: add the spec line with your **prediction before running**,
+   then run, `python -m eval.log`, and check the broken cases with `eval.compare`.
+   One change at a time, or you can't tell which one helped.
 4. **Final result**: run `test` once. Compare the dev vs test gap.
 5. **Write-up**: what worked, which predictions were wrong, accuracy vs cost.
 
@@ -407,6 +460,57 @@ however many workers you use.
 [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing)). The free tier bills
 $0, but the paid-tier cost is still the right way to compare versions. A model missing from
 `PRICES` shows no cost; add a row for it.
+
+---
+
+## Running evals in CI
+
+CI **never calls the model and needs no API key**. You run the evals locally and commit the
+results file; `.github/workflows/evals.yml` checks it, refreshes `LOG.md` and publishes.
+
+```
+you:  uv run --env-file .env python -m eval.main --dataset dev --runs 3 --label gemma-v2-contract
+      uv run python -m eval.log
+      git add results/gemma-v2-contract.json LOG.md agent/ && git push      (or open a PR)
+CI:   python -m eval.ci <new results files>    ← fresh? and gate vs its reference
+      python -m eval.log                       ← refresh LOG.md
+      → job summary + PR comment + artifact; on main, commits the refreshed LOG.md
+```
+
+It runs on pull requests and pushes to `main` that touch `results/`, `agent/`, `db/`,
+`dataset/`, `eval/` or `LOG.md`, and from **Actions → Evals → Run workflow** (with "check all").
+It only needs Python's standard library, so there's no `uv sync` and it takes seconds.
+
+**1. Fresh: do the results match the code in this commit?**
+Every results file stores fingerprints in its `config`: `code_hash` (all `.py` files in `agent/`
+and `db/`) and `dataset_hash` (the dataset and the data the database is built from). CI
+recomputes them. If you changed a prompt or tool after running the eval, the hashes differ and
+the check **fails** with the command to re-run. Results saved before fingerprints existed get a
+warning instead.
+
+**2. Gate: is it a regression?**
+Each new results file is compared with its reference using the `eval.compare --gate` rules: it
+**fails** if a case broke, if answer correct dropped more than the run-to-run stdev, or if the
+runs aren't comparable. The reference comes from `LOG.md` (`2 | gemma-v1-contract -> gemma-v2-contract`
+compares v2 with v1); for results not in `LOG.md`, from the `EVAL_REFERENCE` repository
+variable (default `gemma-v1-contract`).
+
+**3. Publish.** The report and the refreshed `LOG.md` appear on the run's summary page, as a PR
+comment, and as an artifact. On `main`, a refreshed `LOG.md` is committed by the bot. On a PR,
+an out-of-date `LOG.md` gives a notice (run `python -m eval.log` and commit it).
+
+If `agent/`, `db/` or `dataset/` changed but no results file did, CI warns that the change
+hasn't been measured.
+
+Run the same check locally before pushing:
+
+```bash
+uv run python -m eval.ci results/gemma-v2-contract.json
+uv run python -m eval.ci --all          # every results file named in LOG.md
+```
+
+**Optional setup**: *Settings → Secrets and variables → Actions → Variables* → `EVAL_REFERENCE`.
+No secrets are needed.
 
 ---
 
@@ -446,7 +550,8 @@ $0, but the paid-tier cost is still the right way to compare versions. A model m
 
 ### Evals: make the measurement better
 
-- **Write `eval/compare.py`** (see [Comparing runs](#comparing-runs)).
+- **Significance**: `compare.py` treats a change smaller than the stdev as noise. A paired test
+  per case (same case, before vs after) would be more precise with only 3 runs.
 - **Unit-test the scorers**: `tests/test_metrics.py` with hand-made runs for each diagnosis.
   A bug in a scorer silently corrupts every number after it.
 - **Stricter number check**: an answer listing several numbers passes if *any* matches. Try
@@ -459,7 +564,7 @@ $0, but the paid-tier cost is still the right way to compare versions. A model m
   check the judge itself against a few hand-labelled answers.
 - **LangSmith tracing**: set `LANGSMITH_TRACING=true` to see every run as a timeline with
   per-call tokens and cost, which is useful for finding the expensive step.
-- **Regression gate**: once you have a good version, add a CI job that runs `dev` and fails if
-  answer correct or trajectory OK drops below the last recorded value.
+- **Stronger CI gate**: the [CI workflow](#running-evals-in-ci) fails on broken cases or an
+  accuracy drop beyond noise. Also require fresh `challenge` / `auth` results, or fail on any leaking run.
 - **More cases**: every bug you find is a candidate for a new eval case, so it can't come back
   unnoticed.

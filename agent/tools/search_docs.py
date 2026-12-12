@@ -1,6 +1,7 @@
 
 from langchain.tools import ToolRuntime, tool
 from agent.context import Context
+from agent.tools.utils import NotFound
 import db
 
 
@@ -11,5 +12,5 @@ def search_docs(query: str, runtime: ToolRuntime[Context]) -> str:
                        "SELECT title, text FROM docs WHERE instr(lower(text), lower(?)) > 0",
                        [query])
     if not matches:
-        return "No results found."
+        raise NotFound(f"No documentation found for query {query!r}.")
     return "\n".join(f"[{doc['title']}] {doc['text']}" for doc in matches)
