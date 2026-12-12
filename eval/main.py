@@ -20,6 +20,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from agent.context import Context
 from agent.main import MAX_STEPS, MODEL, PROMPT_VERSION, TEMPERATURE, build_agent
 from eval.cost import cost_usd
+from eval.fingerprint import code_hash, dataset_hash
 from eval.metrics import DIAGNOSES, score_run
 
 ROOT = Path(__file__).parent.parent
@@ -153,7 +154,9 @@ def save(label: str, dataset: str, runs: int, records: list[dict], summary: dict
     path = RESULTS / f"{label}.json"
     config = {"label": label, "dataset": dataset, "runs": runs, "model": MODEL,
               "prompt": PROMPT_VERSION, "temperature": TEMPERATURE, "max_steps": MAX_STEPS,
-              "time": datetime.now().isoformat(timespec="seconds")}
+              "time": datetime.now().isoformat(timespec="seconds"),
+              # CI checks these against the repo: different = results made with other code/data.
+              "code_hash": code_hash(), "dataset_hash": dataset_hash(dataset)}
     path.write_text(json.dumps({"config": config, "summary": summary, "records": records}, indent=1))
     return path
 
@@ -266,6 +269,8 @@ def retry_api_errors(label: str, workers: int, max_retries: int) -> None:
 
     # Mixing runs made with different settings would make the numbers meaningless.
     now = {"model": MODEL, "prompt": PROMPT_VERSION, "max_steps": MAX_STEPS}
+    if "code_hash" in config:  # results saved before fingerprints existed don't have it
+        now["code_hash"] = code_hash()
     changed = {k: (config[k], v) for k, v in now.items() if config[k] != v}
     if changed:
         raise SystemExit(f"Settings changed since {path.name} was made (was, now): {changed}. "

@@ -7,7 +7,7 @@ from agent.context import Context
 from agent.tools.eval import evaluate
 from agent.tools.lookup_order import lookup_order
 from agent.tools.search_docs import search_docs
-from agent.tools.utils import calculator, tool_contract
+from agent.tools.utils import evaluate, tool_contract
 
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemma-4-26b-a4b-it")
@@ -31,14 +31,14 @@ Be friendly and thorough in your responses. Use the tools available to you when 
         """,
 }
 
-PROMPT_VERSION = os.environ.get("PROMPT", "v0")
+PROMPT_VERSION = os.environ.get("PROMPT", "v1")
 if PROMPT_VERSION not in PROMPTS:
     raise SystemExit(f"Unknown PROMPT={PROMPT_VERSION!r}. Choose one of: {', '.join(PROMPTS)}")
 SYSTEM_PROMPT = PROMPTS[PROMPT_VERSION]
 
 
 
-TOOLS = [lookup_order, calculator, search_docs]
+TOOLS = [lookup_order, evaluate, search_docs]
 
 def build_agent():
     llm = ChatGoogleGenerativeAI(model=MODEL, temperature=TEMPERATURE)

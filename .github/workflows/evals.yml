@@ -1,0 +1,147 @@
+# Check committed eval results, refresh LOG.md, and publish. No model calls, no API key.
+#
+# You run the evals locally and commit results/<label>.json. This workflow then:
+#   1. checks each new/changed results file is FRESH (made with the code and dataset in this commit)
+#   2. GATES it against its reference run (from LOG.md, else the EVAL_REFERENCE variable):
+#      fails on broken cases, an accuracy drop beyond noise, or runs that aren't comparable
+#   3. refreshes LOG.md (python -m eval.log)
+#   4. publishes: job summary, PR comment, artifact; on main, commits the refreshed LOG.md
+#
+# Optional: Settings -> Secrets and variables -> Actions -> Variables -> EVAL_REFERENCE
+# (default reference for results not listed in LOG.md; default: gemma-v1-contract)
+
+name: Evals
+
+on:
+  pull_request:
+    paths: ["results/**", "agent/**", "db/**", "dataset/**", "eval/**", "LOG.md"]
+  push:
+    branches: [main]
+    paths: ["results/**", "agent/**", "db/**", "dataset/**", "eval/**", "LOG.md"]
+  workflow_dispatch:
+    inputs:
+      check_all:
+        description: "Check every results file named in LOG.md (not just changed ones)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write        # commit the refreshed LOG.md on main
+  pull-requests: write   # PR comment
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DEFAULT_REFERENCE: ${{ vars.EVAL_REFERENCE || 'gemma-v1-contract' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # needed to see which files changed
+
+      # The check uses the standard library only: no uv sync, no agent dependencies.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Find new or changed results
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHECK_ALL: ${{ inputs.check_all }}
+        run: |
+          if [ "$CHECK_ALL" = "true" ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
+            echo "args=--all" >> "$GITHUB_OUTPUT"
+            echo "Checking every results file named in LOG.md."
+            exit 0
+          fi
+          files=$(git diff --name-only --diff-filter=AM "$BASE" HEAD -- 'results/*.json' | tr '\n' ' ')
+          echo "args=$files" >> "$GITHUB_OUTPUT"
+          echo "Changed results: ${files:-none}"
+          code=$(git diff --name-only "$BASE" HEAD -- agent db dataset)
+          if [ -n "$code" ] && [ -z "$files" ]; then
+            echo "::warning::agent/, db/ or dataset/ changed but no new results were committed. Run the eval locally and commit results/<label>.json."
+          fi
+
+      - name: Check freshness and gate
+        id: check
+        continue-on-error: true   # publish first, fail the job at the end
+        run: >
+          python -m eval.ci ${{ steps.changed.outputs.args }}
+          --default-reference "$DEFAULT_REFERENCE" --report report.md
+
+      - name: Refresh LOG.md
+        id: log
+        run: |
+          python -m eval.log
+          if git diff --quiet -- LOG.md; then
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::LOG.md was out of date. Run 'python -m eval.log' and commit (done automatically on main)."
+          fi
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            cat report.md 2>/dev/null || echo "(no report)"
+            echo
+            if [ "${{ steps.log.outputs.stale }}" = "true" ]; then
+              echo "> **LOG.md was out of date** in this commit. Run \`python -m eval.log\` and commit it."
+              echo
+            fi
+            echo "<details><summary>LOG.md (refreshed)</summary>"
+            echo
+            cat LOG.md
+            echo
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report and LOG.md
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-${{ github.run_number }}
+          path: |
+            report.md
+            LOG.md
+
+      - name: Comment on the pull request
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true   # PRs from forks get a read-only token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            head -c 60000 report.md 2>/dev/null || echo "(no report)"
+            echo
+            if [ "${{ steps.log.outputs.stale }}" = "true" ]; then
+              echo "> LOG.md is out of date: run \`python -m eval.log\` and commit it."
+            fi
+            echo "[Job summary with the refreshed LOG.md]($RUN_URL)"
+          } > comment.md
+          gh pr comment "$PR" --body-file comment.md
+
+      - name: Commit the refreshed LOG.md (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.log.outputs.stale == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add LOG.md
+          git commit -m "LOG.md: refresh from results"
+          git push
+
+      - name: Fail if the check failed
+        if: steps.check.outcome == 'failure'
+        run: |
+          echo "::error::Eval results check failed (stale results or a regression). See the job summary."
+          exit 1
