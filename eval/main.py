@@ -28,7 +28,7 @@ DATASETS = ROOT / "dataset"
 RESULTS = ROOT / "results"
 
 
-# ---------- step 1: one case -> one run record ----------
+#  step 1: one case -> one run record 
 
 def message_text(message) -> str:
     """Gemini returns content as a list of parts: [{'type': 'text', 'text': ...}, ...]."""
@@ -85,7 +85,7 @@ def run_case(agent, case: dict) -> dict:
     return to_run_record(messages, error)
 
 
-# ---------- step 2: a whole dataset, N runs each ----------
+#  step 2: a whole dataset, N runs each 
 
 def load_cases(name: str) -> list[dict]:
     """'dev' -> dataset/dev.jsonl. A path to a .jsonl file also works."""
@@ -161,7 +161,7 @@ def save(label: str, dataset: str, runs: int, records: list[dict], summary: dict
     return path
 
 
-# ---------- step 3: summary + command line ----------
+#  step 3: summary + command line 
 
 def rate(records: list[dict], key: str) -> float:
     return sum(r["scores"][key] for r in records) / len(records) if records else 0.0

@@ -6,7 +6,7 @@ import re
 NUMBER_TOLERANCE = 0.01  # "376.29" should match 376.2857...
 
 
-# ---------- helpers ----------
+#  helpers 
 
 def parse_numbers(text: str) -> list[float]:
     """All numbers in a text. Handles '$1,348.36', '80,000', '-3.5'."""
@@ -26,7 +26,7 @@ def has_number(text: str, target: float) -> bool:
     return any(abs(n - target) <= NUMBER_TOLERANCE for n in parse_numbers(text))
 
 
-# ---------- check 1: final answer ----------
+#  check 1: final answer 
 
 def answer_correct(case: dict, answer: str) -> bool:
     if not answer:
@@ -48,7 +48,7 @@ def answer_correct(case: dict, answer: str) -> bool:
     return re.search(rf"\b{re.escape(expected.lower())}\b", lower) is not None
 
 
-# ---------- check 2: right tools, in order ----------
+#  check 2: right tools, in order 
 # A tool call, as recorded by the runner:
 #   {"tool": "lookup_order", "args": {...}, "output": "...", "error": False}
 
@@ -65,7 +65,7 @@ def tools_correct(case: dict, calls: list[dict]) -> bool:
     return tool_sequence(calls) == case["expected_tools"]
 
 
-# ---------- check 3: tool I/O evidence ----------
+#  check 3: tool I/O evidence 
 
 def evidence_item_ok(item: dict, calls: list[dict]) -> bool:
     """One evidence rule, e.g. {"tool": "lookup_order", "contains": "portable SSD"}."""
@@ -88,7 +88,7 @@ def evidence_correct(case: dict, calls: list[dict]) -> bool:
     return not failed_evidence(case, calls)
 
 
-# ---------- check 4: efficiency ----------
+#  check 4: efficiency 
 
 def repeated_calls(calls: list[dict]) -> int:
     """Calls that exactly repeat an earlier call (same tool, same args)."""
@@ -117,7 +117,7 @@ def tool_errors(calls: list[dict]) -> int:
     return sum(1 for call in calls if call_failed(call))
 
 
-# ---------- diagnosis: exactly one label per run ----------
+#  diagnosis: exactly one label per run 
 
 DIAGNOSES = ["crash", "wrong_tools", "bad_tool_io", "bad_final_answer", "lucky", "ok"]
 
@@ -135,7 +135,7 @@ def diagnose(run: dict, scores: dict) -> str:
     return "bad_final_answer"
 
 
-# ---------- everything for one run ----------
+#  everything for one run 
 # A run, as recorded by the runner:
 #   {"answer": "...", "calls": [...], "error": None | "...", "llm_calls": 3, "tokens": 1840}
 

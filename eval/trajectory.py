@@ -36,7 +36,7 @@ def mark(ok: bool) -> str:
     return "✓" if ok else "✗"
 
 
-# ---------- overview: one line per case ----------
+#  overview: one line per case 
 
 def print_overview(records: list[dict]) -> None:
     """Diagnosis of every run, per case. Shows which cases always fail vs. sometimes fail."""
@@ -58,7 +58,7 @@ def print_overview(records: list[dict]) -> None:
     print("\nNext: --diagnosis <label> to read those runs step by step.")
 
 
-# ---------- one run, step by step ----------
+#  one run, step by step 
 
 def print_run(r: dict, full: bool) -> None:
     case, scores = r["case"], r["scores"]
@@ -104,7 +104,7 @@ def print_run(r: dict, full: bool) -> None:
               + (f" and must not match /{case['reject_pattern']}/" if case.get("reject_pattern") else ""))
 
 
-# ---------- command line ----------
+#  command line 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,

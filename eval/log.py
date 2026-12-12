@@ -43,7 +43,7 @@ BLOCK = re.compile(r"(<!-- auto:(\w+)(.*?)-->\n)(.*?)(<!-- /auto -->)", re.DOTAL
 NOT_RUN = "_(not run yet)_"
 
 
-# ---------- loading and formatting ----------
+#  loading and formatting 
 
 def load(label: str | None) -> dict | None:
     """results/<label>.json, or None if it doesn't exist (yet)."""
@@ -82,7 +82,7 @@ def spec_lines(spec: str) -> list[str]:
     return [line.strip() for line in spec.strip().splitlines() if line.strip()]
 
 
-# ---------- shared numbers ----------
+#  shared numbers 
 
 def ok_tokens_same_cases(a: dict, b: dict) -> dict | None:
     """Tokens per run, only `ok` runs of cases that were ok in both. The fair cost comparison:
@@ -124,7 +124,7 @@ def config_line(d: dict) -> str:
             f"{c['model']} · {c['time'][:16].replace('T', ' ')} · {s['api_errors']} API errors_{warn}")
 
 
-# ---------- block renderers ----------
+#  block renderers 
 
 def render_baseline(spec: str, ctx: dict) -> str:
     label = spec.strip()
@@ -156,7 +156,7 @@ def render_baseline(spec: str, ctx: dict) -> str:
     return (config_line(d) + "\n\n| Check | Value |\n|-------|-------|\n"
             + "".join(f"| {k} | {v} |\n" for k, v in rows)
             + "\n| Diagnosis | " + " | ".join(DIAGNOSES) + " |\n"
-            + "|-----------|" + "|".join("-" * (len(x) + 2) for x in DIAGNOSES) + "|\n"
+            + "|-|" + "|".join("-" * (len(x) + 2) for x in DIAGNOSES) + "|\n"
             + f"| {label} | " + " | ".join(str(diag.get(x, 0)) for x in DIAGNOSES) + " |\n")
 
 
@@ -316,7 +316,7 @@ RENDERERS = {"baseline": render_baseline, "changes": render_changes, "facts": re
              "robustness": render_robustness, "final": render_final}
 
 
-# ---------- update LOG.md ----------
+#  update LOG.md 
 
 def update(text: str) -> str:
     ctx: dict = {}

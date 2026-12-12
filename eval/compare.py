@@ -14,8 +14,6 @@ from eval.trajectory import load
 MUST_MATCH = ["dataset", "model", "max_steps", "temperature"]
 
 
-# ---------- 1. are these two runs comparable? ----------
-
 def check_config(a: dict, b: dict) -> bool:
     ok = True
     for key in MUST_MATCH:
@@ -31,7 +29,7 @@ def check_config(a: dict, b: dict) -> bool:
     return ok
 
 
-# ---------- 2. headline numbers ----------
+# headline numbers
 
 def pct(x) -> str:
     return "—" if x is None else f"{100 * x:.1f}%"
@@ -82,7 +80,7 @@ def print_metrics(a: dict, b: dict) -> None:
         print(f"{name:<26}{va:>{width}}  {vb:>{width}}   {d}")
 
 
-# ---------- 3. diagnosis moves ----------
+#  diagnosis moves
 
 def print_diagnosis(a: dict, b: dict) -> None:
     da, db = a["summary"]["diagnosis"], b["summary"]["diagnosis"]
@@ -96,7 +94,7 @@ def print_diagnosis(a: dict, b: dict) -> None:
                                       for e in sorted(set(ea) | set(eb))))
 
 
-# ---------- 4. fixed and broken cases ----------
+# fixed and broken cases
 
 def per_case(data: dict) -> dict:
     """case id -> {"pass": fraction of runs with a correct answer, "diagnoses": [...]}"""
@@ -146,7 +144,7 @@ def print_cases(a: dict, b: dict, show_all: bool) -> None:
     return broken
 
 
-# ---------- gate: pass/fail for CI ----------
+#  gate: pass/fail for CI 
 
 def gate(a: dict, b: dict, broken: list[str], comparable: bool) -> list[str]:
     """Reasons to fail. Empty list = the change is safe to keep."""
@@ -163,7 +161,7 @@ def gate(a: dict, b: dict, broken: list[str], comparable: bool) -> list[str]:
     return reasons
 
 
-# ---------- command line ----------
+#  command line 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
