@@ -1,34 +1,9 @@
 
-import ast
 import json
-import operator
-import re
-from langchain.tools import tool
+
 from langchain.agents.middleware import wrap_tool_call
 from langchain_core.messages import ToolMessage
 
-
-
-def _safe_math(node):
-    """Calculates + - * / on numbers without Python's built-in eval function. Not part of the exercise."""
-    ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
-           ast.Div: operator.truediv, ast.USub: operator.neg}
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-        return node.value
-    if isinstance(node, ast.BinOp) and type(node.op) in ops:
-        return ops[type(node.op)](_safe_math(node.left), _safe_math(node.right))
-    if isinstance(node, ast.UnaryOp) and type(node.op) in ops:
-        return ops[type(node.op)](_safe_math(node.operand))
-    raise ValueError("unsupported expression")
-
-@tool
-def evaluate(expression: str) -> float:
-    """Calculate arithmetic with + - * / and parentheses, e.g. "2 * 94.02 * (1 + 0.05)".
-    Write numbers without thousands separators: 1250, not 1,250."""
-    if not re.fullmatch(r"[\d.+\-*/() ]+", expression) or "**" in expression:
-        raise InvalidInput("Use only digits, '.', + - * / and parentheses. Write 1250, not 1,250.")
-    # Only digits and + - * / ( ) can reach eval, and no ** (huge powers could hang).
-    return round(eval(expression, {"__builtins__": {}}), 4)
 
 class NotFound(Exception):
     """The thing asked for doesn't exist. An expected outcome, not a broken tool."""

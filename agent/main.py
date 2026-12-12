@@ -1,13 +1,15 @@
 import os
 
 from langchain.agents import create_agent
+from langchain.agents.structured_output import ToolStrategy
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from agent.context import Context
-from agent.tools.eval import evaluate
+from agent.schema import Answer
+from agent.tools.evaluate import evaluate
 from agent.tools.lookup_order import lookup_order
 from agent.tools.search_docs import search_docs
-from agent.tools.utils import evaluate, tool_contract
+from agent.tools.utils import tool_contract
 
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemma-4-26b-a4b-it")
@@ -42,7 +44,9 @@ TOOLS = [lookup_order, evaluate, search_docs]
 
 def build_agent():
     llm = ChatGoogleGenerativeAI(model=MODEL, temperature=TEMPERATURE)
-    return create_agent(llm, TOOLS, system_prompt=SYSTEM_PROMPT, context_schema=Context, middleware=[tool_contract])
+    # The agent finishes by calling the Answer tool (agent/schema.py): outcome / value / reply.
+    return create_agent(llm, TOOLS, system_prompt=SYSTEM_PROMPT, context_schema=Context,
+                        middleware=[tool_contract], response_format=ToolStrategy(Answer))
 
 
 if __name__ == "__main__":
@@ -53,3 +57,5 @@ if __name__ == "__main__":
                                   {"recursion_limit": MAX_STEPS}, context=Context())
     for message in result["messages"]:
         message.pretty_print()
+    if result.get("structured_response"):
+        print("\nStructured answer:", result["structured_response"])

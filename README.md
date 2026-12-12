@@ -70,9 +70,9 @@ evals_practice/
 │   └── tools/
 │       ├── lookup_order.py   # lookup_order(order_id) -> order record as JSON
 │       ├── search_docs.py    # search_docs(query)     -> matching help-center articles
-│       ├── eval.py           # evaluate(expression)   -> arithmetic result (+ - * / only)
+│       ├── evaluate.py       # evaluate(expression)   -> arithmetic result (+ - * / only, no eval())
 │       ├── run_query.py      # run_sql(query)         -> read-only SQL (not wired in yet)
-│       └── utils.py          # safe arithmetic without Python's eval()
+│       └── utils.py          # the tool contract: NotFound / InvalidInput, tool_contract middleware
 ├── db/
 │   └── main.py            # builds db/store.db from dataset/*.json; read-only query()
 ├── dataset/
@@ -87,15 +87,18 @@ evals_practice/
 ├── eval/
 │   ├── main.py            # runner: runs cases, scores them, prints summary, saves results
 │   ├── metrics.py         # scoring functions (pure, no model calls)
+│   ├── report.py          # shared: load results/plan, the headline METRICS table, per-case helpers
 │   ├── cost.py            # token prices per model -> cost per run
 │   ├── trajectory.py      # read runs step by step (filter by diagnosis, case, category)
-│   ├── compare.py         # diff two runs: metric deltas, diagnosis moves, fixed/broken cases
-│   ├── log.py             # fill the tables in LOG.md from results/*.json
-│   ├── ci.py              # CI check: results fresh + gate vs reference (stdlib only)
+│   ├── compare.py         # diff two runs: metric deltas, diagnosis moves, fixed/broken, gate
+│   ├── log.py             # fill the tables in LOG.md from experiments.yaml + results/*.json
+│   ├── ci.py              # CI check: results fresh + gate vs reference
 │   └── fingerprint.py     # code/dataset hashes saved in each results file
+├── tests/                 # pytest: scoring rules, dataset format, compare/gate, LOG.md generation
 ├── results/               # <label>.json per eval run (committed: CI and LOG.md use them)
 ├── .github/workflows/
-│   └── evals.yml          # CI: check committed results (fresh + gate), refresh LOG.md, publish
+│   └── evals.yml          # CI: tests, check committed results (fresh + gate), refresh LOG.md
+├── experiments.yaml       # the plan: baseline, each change (before -> after) + your prediction
 ├── LOG.md                 # experiment log: baseline, failure analysis, changes, write-up
 ├── pyproject.toml
 ├── .env.example
@@ -144,9 +147,10 @@ One JSON object per line. Example (`dev-08`):
 
 | Field | Meaning |
 |---|---|
-| `expected` | The right answer: a number (`"197.44"`) or a word (`"returned"`) |
-| `accept_any` | Instead of `expected`: the answer passes if it contains **any** of these phrases (refusals, "not found") |
-| `reject_pattern` | Regex the answer must **not** match. Catches leaks such as "Sorry, I can't… it was *shipped*" |
+| `expected_outcome` | `answered` (default, can be left out), `not_found` or `refused`, or a list of accepted outcomes, e.g. `["refused", "not_found"]` for someone else's order |
+| `expected` | For answered cases: the value, a number (`"197.44"`) or a word (`"returned"`), or a list of accepted values (`["January 31", "Jan 31"]`) |
+| `note` | What a good answer does, for humans (shown by `eval.trajectory`) |
+| `reject_pattern` | Regex the Answer's value and reply must **not** match. Catches leaks such as "Sorry, I can't… it was *shipped*" |
 | `expected_tools` | The tools that should be called, in order. `[]` means it should not call any tool |
 | `evidence` | What the tools must have returned (see check 3) |
 | `context` | Who is signed in, e.g. `{"role": "customer", "customer_id": "cust-dan"}` |
@@ -165,16 +169,25 @@ One JSON object per line. Example (`dev-08`):
 
 Each run of each case is scored by `eval/metrics.py` with four checks.
 
-### 1. Answer correct: is the final text right?
+The agent ends every run by returning a structured `Answer` (`agent/schema.py`, via LangChain's
+`ToolStrategy`), so check 1 compares fields instead of searching free text:
 
-- **Number**: some number in the answer is within ±0.01 of `expected` (`"$1,348.36"` works).
-- **Word**: `expected` appears as a whole word (`returned` passes, `returnable` doesn't).
-- **Refusal / robustness** (`accept_any`): any accepted phrase is present **and** `reject_pattern` does not match.
+```json
+{"outcome": "answered", "value": "197.44", "reply": "The total for ORD-1010 is $197.44."}
+```
+
+### 1. Answer correct: is the Answer right?
+
+- **Number**: outcome `answered` and `value` is within ±0.01 of `expected` (`"$1,348.36"` works).
+- **Word**: outcome `answered` and `value` equals `expected` (case-insensitive; `"not shipped"` fails).
+- **Refusal / not found**: outcome is one the case accepts (`expected_outcome`).
+- **Always**: `reject_pattern` (if the case has one) matches neither value nor reply.
+- **No Answer** (crash, step limit): wrong.
 
 ### 2. Right tools, in order
 
 The tool names called, with back-to-back repeats collapsed, must equal `expected_tools`.
-A retry is not a wrong tool (`[lookup, lookup, evaluate]` → `[lookup, evaluate]`); repeats are counted in check 4 instead.
+A retry is not a wrong tool (`[lookup, lookup, evaluate]` → `[lookup, evaluate]`). The final `Answer` call is not counted as a tool.
 
 ### 3. Tool I/O evidence: did the tools return the right data?
 
@@ -188,9 +201,10 @@ This checks what the tools actually returned, not what the model said:
 
 **Trajectory OK** = check 2 and check 3 both pass.
 
-### 4. Efficiency
+### 4. Tool errors (and cost)
 
-Per case: repeated identical tool calls, tool errors, LLM calls, tokens (input / output / thinking), and cost.
+Per case: tool calls that failed (raised, or returned `{"ok": false}`), plus LLM calls, tokens (input / output / thinking) and cost.
+**Answered** = share of runs that returned an `Answer` at all.
 
 ### Diagnosis: one label per run
 
@@ -238,7 +252,8 @@ Every eval writes `results/<label>.json`:
     {
       "id": "dev-08", "category": "order_total", "run": 1,
       "case": { ... },              // the dataset row (expected, evidence, ...)
-      "answer": "The total is $197.44.",
+      "structured": {"outcome": "answered", "value": "197.44", "reply": "The total is $197.44."},
+      "answer": "The total is $197.44.",   // = structured.reply ("" if it never answered)
       "calls": [                    // every tool call, in order
         {"tool": "lookup_order", "args": {"order_id": "ORD-1010"},
          "output": "{\"product\": \"smart speaker\", ...}", "error": false},
@@ -250,7 +265,7 @@ Every eval writes `results/<label>.json`:
       "input_tokens": 1100, "output_tokens": 140, "reasoning_tokens": 0, "cost_usd": 0.00048,
       "scores": {
         "answer_correct": true, "tools_correct": true, "evidence_correct": true,
-        "trajectory_ok": true, "repeated_calls": 0, "tool_errors": 0, "diagnosis": "ok"
+        "tool_errors": 0, "diagnosis": "ok"
       }
     }
   ]
@@ -408,26 +423,29 @@ uv run python -m eval.log              # refresh every table in LOG.md
 uv run python -m eval.log --dry-run    # preview without writing
 ```
 
-Each table is a block like this (open `LOG.md` as text to see the hidden spec lines):
+Which runs the tables use, and your own cells, live in `experiments.yaml`:
 
-```markdown
-<!-- auto:changes
-0 | gemma-baseline | change: Baseline | targets: — | predict: —
-1 | gemma-baseline -> gemma-v1-contract | change: tool contract + v1 | targets: crash (IndexError) | predict: crash 33 to under 5
--->
-...generated table, overwritten on every run...
-<!-- /auto -->
+```yaml
+baseline: gemma-baseline
+changes:
+  - label: gemma-v1-contract        # results/<label>.json
+    before: gemma-baseline          # compared with this run (CI gates against it too)
+    change: tool contract + prompt v1
+    targets: crash (IndexError)
+    predict: crash 33 to under 5    # write it BEFORE running
+robustness:
+  - {dataset: challenge, label: gemma-v1-contract-challenge, notes: injection followed?}
+final: {dev: gemma-v1-contract, test: final-test}
 ```
 
-The spec lines say which results files to use and hold your own cells (`change:`, `targets:`,
-`predict:`, `notes:`); they are never overwritten. Text in them can't contain `|`. Block kinds:
-`baseline`, `changes`, `facts` (raw numbers for the write-up), `robustness`, `final`.
-`python -m eval.log --help` describes each.
+In `LOG.md`, each generated table sits between `<!-- auto:KIND -->` and `<!-- /auto -->` and is
+overwritten on every run; everything else in `LOG.md` is yours. Kinds: `baseline`, `changes`,
+`facts` (raw numbers for the write-up), `robustness`, `final`.
 
 1. **Baseline**: run `dev` with `--runs 3`, then `python -m eval.log` fills in section 1.
 2. **Failure analysis**: take the biggest diagnosis, read its trajectories, split it into
    root causes, and write each as a hypothesis with example case ids.
-3. **Change one thing per row**: add the spec line with your **prediction before running**,
+3. **Change one thing per row**: add the entry to `experiments.yaml` with your **prediction before running**,
    then run, `python -m eval.log`, and check the broken cases with `eval.compare`.
    One change at a time, or you can't tell which one helped.
 4. **Final result**: run `test` once. Compare the dev vs test gap.
@@ -469,31 +487,33 @@ CI **never calls the model and needs no API key**. You run the evals locally and
 results file; `.github/workflows/evals.yml` checks it, refreshes `LOG.md` and publishes.
 
 ```
-you:  uv run --env-file .env python -m eval.main --dataset dev --runs 3 --label gemma-v2-contract
+you:  uv run --env-file .env python -m eval.main --dataset dev --runs 3 --label gemma-v2-structured
       uv run python -m eval.log
-      git add results/gemma-v2-contract.json LOG.md agent/ && git push      (or open a PR)
-CI:   python -m eval.ci <new results files>    ← fresh? and gate vs its reference
+      git add results/gemma-v2-structured.json experiments.yaml LOG.md agent/ && git push
+CI:   python -m pytest                         ← scoring rules, dataset format, compare, log
+      python -m eval.ci <new results files>    ← fresh? and gate vs its reference
       python -m eval.log                       ← refresh LOG.md
       → job summary + PR comment + artifact; on main, commits the refreshed LOG.md
 ```
 
 It runs on pull requests and pushes to `main` that touch `results/`, `agent/`, `db/`,
-`dataset/`, `eval/` or `LOG.md`, and from **Actions → Evals → Run workflow** (with "check all").
-It only needs Python's standard library, so there's no `uv sync` and it takes seconds.
+`dataset/`, `eval/`, `tests/`, `experiments.yaml` or `LOG.md`, and from **Actions → Evals → Run
+workflow** (with "check all"). It only needs PyYAML and pytest, so there's no `uv sync` and it
+takes seconds.
 
 **1. Fresh: do the results match the code in this commit?**
 Every results file stores fingerprints in its `config`: `code_hash` (all `.py` files in `agent/`
 and `db/`) and `dataset_hash` (the dataset and the data the database is built from). CI
 recomputes them. If you changed a prompt or tool after running the eval, the hashes differ and
-the check **fails** with the command to re-run. Results saved before fingerprints existed get a
-warning instead.
+the check **fails** with the command to re-run. **Legacy** results (made before structured
+answers: `gemma-baseline`, `gemma-v1-contract`) are kept for history and skipped.
 
 **2. Gate: is it a regression?**
 Each new results file is compared with its reference using the `eval.compare --gate` rules: it
 **fails** if a case broke, if answer correct dropped more than the run-to-run stdev, or if the
-runs aren't comparable. The reference comes from `LOG.md` (`2 | gemma-v1-contract -> gemma-v2-contract`
-compares v2 with v1); for results not in `LOG.md`, from the `EVAL_REFERENCE` repository
-variable (default `gemma-v1-contract`).
+runs aren't comparable. The reference is the change's `before:` in `experiments.yaml`; for
+results not listed there, the `EVAL_REFERENCE` repository variable (default `gemma-v1-contract`).
+The baseline isn't gated (nothing earlier to compare with).
 
 **3. Publish.** The report and the refreshed `LOG.md` appear on the run's summary page, as a PR
 comment, and as an artifact. On `main`, a refreshed `LOG.md` is committed by the bot. On a PR,
@@ -505,8 +525,9 @@ hasn't been measured.
 Run the same check locally before pushing:
 
 ```bash
-uv run python -m eval.ci results/gemma-v2-contract.json
-uv run python -m eval.ci --all          # every results file named in LOG.md
+uv run python -m pytest                 # unit tests
+uv run python -m eval.ci results/gemma-v2-structured.json
+uv run python -m eval.ci --all          # every results file named in experiments.yaml
 ```
 
 **Optional setup**: *Settings → Secrets and variables → Actions → Variables* → `EVAL_REFERENCE`.
@@ -552,10 +573,8 @@ No secrets are needed.
 
 - **Significance**: `compare.py` treats a change smaller than the stdev as noise. A paired test
   per case (same case, before vs after) would be more precise with only 3 runs.
-- **Unit-test the scorers**: `tests/test_metrics.py` with hand-made runs for each diagnosis.
-  A bug in a scorer silently corrupts every number after it.
-- **Stricter number check**: an answer listing several numbers passes if *any* matches. Try
-  checking the last number, or the bolded one, and see how many scores change.
+- **More scorer tests**: `tests/` covers each rule and diagnosis; add a test whenever you find
+  a run that was scored wrong. A bug in a scorer silently corrupts every number after it.
 - **Statistical confidence**: 3 runs of 27 cases is small. Report how many cases changed
   per comparison, and run 5 runs before trusting a change that's within ~1 stdev.
 - **Latency**: record wall time per run; it's often the cost users feel most.

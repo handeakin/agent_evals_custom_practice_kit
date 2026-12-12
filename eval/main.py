@@ -19,13 +19,13 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from agent.context import Context
 from agent.main import MAX_STEPS, MODEL, PROMPT_VERSION, TEMPERATURE, build_agent
+from agent.schema import ANSWER_TOOL
 from eval.cost import cost_usd
 from eval.fingerprint import code_hash, dataset_hash
 from eval.metrics import DIAGNOSES, score_run
+from eval.report import RESULTS, ROOT, is_legacy, load, metric_rows, money, pct
 
-ROOT = Path(__file__).parent.parent
 DATASETS = ROOT / "dataset"
-RESULTS = ROOT / "results"
 
 
 #  step 1: one case -> one run record 
@@ -39,10 +39,14 @@ def message_text(message) -> str:
                    if isinstance(part, dict) and part.get("type") == "text")
 
 
-def to_run_record(messages: list, error: str | None = None) -> dict:
-    """LangChain messages -> {"answer", "calls", "error", "llm_calls", "tokens"} (see metrics.py)."""
+def to_run_record(messages: list, structured=None, error: str | None = None) -> dict:
+    """LangChain messages + the agent's Answer -> a plain dict (see metrics.py).
+
+    structured: the Answer the agent returned (agent/schema.py), or None if it never answered
+    (it crashed, or ran out of steps).
+    """
     outputs = {m.tool_call_id: m for m in messages if isinstance(m, ToolMessage)}
-    calls, llm_calls, answer = [], 0, ""
+    calls, llm_calls = [], 0
     tokens = input_tokens = output_tokens = reasoning_tokens = 0
 
     for m in messages:
@@ -55,6 +59,8 @@ def to_run_record(messages: list, error: str | None = None) -> dict:
         output_tokens += usage.get("output_tokens", 0)        # includes thinking tokens
         reasoning_tokens += (usage.get("output_token_details") or {}).get("reasoning", 0)
         for tc in m.tool_calls:
+            if tc["name"] == ANSWER_TOOL:           # the final answer, not a real tool
+                continue
             result = outputs.get(tc["id"])          # None if the run stopped before the tool ran
             calls.append({
                 "tool": tc["name"],
@@ -62,10 +68,10 @@ def to_run_record(messages: list, error: str | None = None) -> dict:
                 "output": message_text(result) if result else None,
                 "error": result is not None and result.status == "error",
             })
-        if not m.tool_calls:
-            answer = message_text(m)                # the last AI message without tool calls
 
-    return {"answer": answer, "calls": calls, "error": error,
+    structured = structured.model_dump() if structured is not None else None
+    return {"structured": structured, "answer": structured["reply"] if structured else "",
+            "calls": calls, "error": error,
             "llm_calls": llm_calls, "tokens": tokens, "input_tokens": input_tokens,
             "output_tokens": output_tokens, "reasoning_tokens": reasoning_tokens,
             "cost_usd": cost_usd(MODEL, input_tokens, output_tokens)}
@@ -75,14 +81,15 @@ def run_case(agent, case: dict) -> dict:
     """Run the agent once. Uses stream() so a crash still keeps the trajectory up to that point."""
     context = Context(**case.get("context", {}))
     inputs = {"messages": [{"role": "user", "content": case["question"]}]}
-    messages, error = [], None
+    messages, error, structured = [], None, None
     try:
         for state in agent.stream(inputs, {"recursion_limit": MAX_STEPS},
                                   context=context, stream_mode="values"):
             messages = state["messages"]
+            structured = state.get("structured_response") or structured
     except Exception as e:  # GraphRecursionError, tool exceptions, API errors...
         error = f"{type(e).__name__}: {e}"
-    return to_run_record(messages, error)
+    return to_run_record(messages, structured, error)
 
 
 #  step 2: a whole dataset, N runs each 
@@ -173,20 +180,14 @@ def mean(values) -> float:
 
 
 def cost_summary(records: list[dict]) -> dict:
-    """Cost numbers. Runs saved before cost tracking have no cost_usd and are left out."""
-    priced = [r for r in records if r.get("cost_usd") is not None]
-    total = sum(r["cost_usd"] for r in priced)
-    correct = sum(r["scores"]["answer_correct"] for r in priced)
-    return {
-        "priced_runs": len(priced),
-        "input_tokens_per_case": mean(r["input_tokens"] for r in priced),
-        "output_tokens_per_case": mean(r["output_tokens"] for r in priced),
-        "reasoning_tokens_per_case": mean(r["reasoning_tokens"] for r in priced),
-        "cost_total_usd": total,
-        "cost_per_case_usd": total / len(priced) if priced else None,
-        # Accuracy vs cost in one number: what you pay for each right answer.
-        "cost_per_correct_usd": total / correct if correct else None,
-    }
+    """What the runs would cost on the paid tier. None when the model has no price in eval/cost.py."""
+    costs = [r["cost_usd"] for r in records]
+    if not costs or None in costs:
+        return {"cost_total_usd": None, "cost_per_case_usd": None, "cost_per_correct_usd": None}
+    correct = sum(r["scores"]["answer_correct"] for r in records)
+    return {"cost_total_usd": sum(costs), "cost_per_case_usd": sum(costs) / len(costs),
+            # Accuracy vs cost in one number: what you pay for each right answer.
+            "cost_per_correct_usd": sum(costs) / correct if correct else None}
 
 
 def summarize(records: list[dict]) -> dict:
@@ -208,11 +209,15 @@ def summarize(records: list[dict]) -> dict:
                         for c in categories},
         "tools_correct": rate(records, "tools_correct"),
         "evidence_correct": rate(records, "evidence_correct"),
-        "trajectory_ok": rate(records, "trajectory_ok"),
-        "repeated_calls_per_case": mean(r["scores"]["repeated_calls"] for r in records),
+        "trajectory_ok": mean(r["scores"]["tools_correct"] and r["scores"]["evidence_correct"]
+                              for r in records),       # right tools AND right data
+        "answered": mean(r["structured"] is not None for r in records),  # returned an Answer at all
         "tool_errors_per_case": mean(r["scores"]["tool_errors"] for r in records),
         "llm_calls_per_case": mean(r["llm_calls"] for r in records),
         "tokens_per_case": mean(r["tokens"] for r in records),
+        "input_tokens_per_case": mean(r["input_tokens"] for r in records),
+        "output_tokens_per_case": mean(r["output_tokens"] for r in records),   # includes thinking
+        "reasoning_tokens_per_case": mean(r["reasoning_tokens"] for r in records),
         **cost_summary(records),
         "diagnosis": {d: sum(r["scores"]["diagnosis"] == d for r in records) for d in DIAGNOSES},
         "errors": dict(Counter(r["error"].split(":")[0] for r in records if r["error"])),
@@ -222,31 +227,15 @@ def summarize(records: list[dict]) -> dict:
 
 
 def print_summary(s: dict, n_records: int) -> None:
-    pct = lambda x: f"{100 * x:.1f}%"
     print(f"\n{'=' * 60}")
-    print(f"1 Answer correct     {pct(s['answer_correct_mean'])} ± {pct(s['answer_correct_stdev'])}"
-          f"   per run: {', '.join(pct(x) for x in s['answer_correct_per_run'])}")
-    for cat, value in s["by_category"].items():
-        print(f"    {cat:<17}{pct(value)}")
-    print(f"2 Right tools        {pct(s['tools_correct'])}")
-    print(f"3 Tool I/O evidence  {pct(s['evidence_correct'])}")
-    print(f"  Trajectory OK      {pct(s['trajectory_ok'])}")
-    print(f"4 Repeated calls     {s['repeated_calls_per_case']:.2f} / case"
-          f"   tool errors {s['tool_errors_per_case']:.2f} / case")
-    print(f"  LLM calls          {s['llm_calls_per_case']:.2f} / case"
-          f"   tokens {s['tokens_per_case']:.0f} / case")
-    if s["priced_runs"]:
-        per_correct = s["cost_per_correct_usd"]
-        print(f"  Tokens in / out    {s['input_tokens_per_case']:.0f} / "
-              f"{s['output_tokens_per_case']:.0f} per case"
-              f"   (thinking {s['reasoning_tokens_per_case']:.0f})")
-        per_correct_text = f"${1000 * per_correct:.3f}" if per_correct else "n/a (none correct)"
-        print(f"  Cost (paid tier)   ${s['cost_total_usd']:.4f} total"
-              f"   ${1000 * s['cost_per_case_usd']:.3f} per 1k cases"
-              f"   {per_correct_text} per 1k correct")
-    if s["priced_runs"] < n_records:
-        print(f"  ({n_records - s['priced_runs']} runs have no cost: saved before cost tracking,"
-              " or the model is missing from eval/cost.py PRICES)")
+    for name, value in metric_rows(s):  # the same rows as eval.compare and LOG.md (eval/report.py)
+        print(f"{name:<34}{value}")
+    print(f"{'  per run':<34}{', '.join(pct(x) for x in s['answer_correct_per_run'])}")
+    print(f"{'  Tokens in / out / thinking':<34}{s['input_tokens_per_case']:.0f} / "
+          f"{s['output_tokens_per_case']:.0f} / {s['reasoning_tokens_per_case']:.0f} per case")
+    if s["cost_total_usd"] is not None:
+        print(f"{'  Cost (paid tier)':<34}${s['cost_total_usd']:.4f} total, "
+              f"{money(s['cost_per_case_usd'])} per 1k cases")
     print(f"\nDiagnosis (all {n_records} runs):")
     for d, n in s["diagnosis"].items():
         print(f"    {d:<17}{n}")
@@ -261,17 +250,25 @@ def print_summary(s: dict, n_records: int) -> None:
         print(f"Flaky (answer differs between runs): {', '.join(s['flaky_cases'])}")
 
 
+def load_current(label: str) -> dict:
+    """results/<label>.json, refusing legacy files (made before structured answers: they have no
+    Answer to score, so re-scoring or mixing in new runs would make every answer wrong)."""
+    data = load(label)
+    if is_legacy(data):
+        raise SystemExit(f"{label} is a legacy results file (made before structured answers). Its "
+                         "saved scores stay as they are; do a fresh run with a new --label instead.")
+    return data
+
+
 def retry_api_errors(label: str, workers: int, max_retries: int) -> None:
     """Rerun only the runs in results/<label>.json that failed with an API error; keep the rest."""
     path = RESULTS / f"{label}.json"
-    data = json.loads(path.read_text())
+    data = load_current(label)
     config, records = data["config"], data["records"]
 
     # Mixing runs made with different settings would make the numbers meaningless.
-    now = {"model": MODEL, "prompt": PROMPT_VERSION, "max_steps": MAX_STEPS}
-    if "code_hash" in config:  # results saved before fingerprints existed don't have it
-        now["code_hash"] = code_hash()
-    changed = {k: (config[k], v) for k, v in now.items() if config[k] != v}
+    now = {"model": MODEL, "prompt": PROMPT_VERSION, "max_steps": MAX_STEPS, "code_hash": code_hash()}
+    changed = {k: (config.get(k), v) for k, v in now.items() if config.get(k) != v}
     if changed:
         raise SystemExit(f"Settings changed since {path.name} was made (was, now): {changed}. "
                          "Change them back, or do a fresh run with a new --label.")
@@ -303,9 +300,7 @@ def rescore(label: str) -> None:
     Each run is scored against the case saved with it, not the current dataset file.
     """
     path = RESULTS / f"{label}.json"
-    if not path.exists():
-        raise SystemExit(f"Not found: {path}")
-    data = json.loads(path.read_text())
+    data = load_current(label)
     old = data["summary"]
 
     changed = 0

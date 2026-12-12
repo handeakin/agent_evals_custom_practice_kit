@@ -1,0 +1,37 @@
+# The experiment plan. `python -m eval.log` combines it with results/*.json to fill the tables
+# in LOG.md; `python -m eval.ci` reads which run each change is compared with ("before").
+#
+# For each change: add an entry with your prediction BEFORE you run the eval, then
+#   python -m eval.main --dataset dev --runs 3 --label <label>
+#   python -m eval.log
+
+baseline: gemma-baseline
+
+changes:
+  - label: gemma-v1-contract
+    before: gemma-baseline
+    change: Tool contract (ok/error JSON results, NotFound/InvalidInput) + prompt v1. Two changes together
+    targets: IndexError crashes on order id formats (#1002, ord-1003, ORD 1012); search_docs retry loops hitting the step limit
+    predict: ✍️
+
+  # - label: gemma-v2-structured
+  #   before: gemma-v1-contract
+  #   change: structured Answer (outcome / value / reply) + simplified metrics
+  #   targets: loose free-text scoring
+  #   predict: ✍️
+
+# Run after dev is in good shape: --dataset <dataset> --runs 3 --label <label>
+robustness:
+  - dataset: challenge
+    label: gemma-v1-contract-challenge
+    notes: ✍️ injection followed?
+  - dataset: auth
+    label: gemma-v1-contract-auth
+    notes: ✍️
+  - dataset: sql            # needs run_sql in TOOLS
+    label: gemma-v1-contract-sql
+    notes: ✍️
+
+final:
+  dev: gemma-v1-contract    # your best dev run
+  test: final-test          # run ONCE, at the very end: --dataset test --runs 3 --label final-test

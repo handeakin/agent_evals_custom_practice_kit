@@ -9,20 +9,11 @@
 import argparse
 import json
 from collections import Counter, defaultdict
-from pathlib import Path
 
-from eval.metrics import DIAGNOSES, failed_evidence
+from eval.metrics import DIAGNOSES, expected_outcomes, failed_evidence
+from eval.report import load
 
-RESULTS = Path(__file__).parent.parent / "results"
 MAX_OUTPUT = 300  # characters of tool output / answer to show (--full shows everything)
-
-
-def load(label: str) -> dict:
-    """'baseline' -> results/baseline.json. A path to a .json file also works."""
-    path = Path(label) if label.endswith(".json") else RESULTS / f"{label}.json"
-    if not path.exists():
-        raise SystemExit(f"No results file {path}. Run: python -m eval.main --label {label} ...")
-    return json.loads(path.read_text())
 
 
 def short(text, full: bool) -> str:
@@ -30,6 +21,17 @@ def short(text, full: bool) -> str:
     if full or len(text) <= MAX_OUTPUT:
         return text
     return text[:MAX_OUTPUT] + f"... [{len(text) - MAX_OUTPUT} more chars, use --full]"
+
+
+def expected_text(case: dict) -> str:
+    """'outcome answered, value '197.44'' or 'outcome refused or not_found (refuses ...)'"""
+    if "accept_any" in case:  # a legacy case copy, saved before expected_outcome existed
+        return case["expected"]
+    outcomes = expected_outcomes(case)
+    text = "outcome " + " or ".join(outcomes)
+    if "answered" in outcomes:
+        text += f", value {case['expected']!r}"
+    return text + (f"  ({case['note']})" if case.get("note") else "")
 
 
 def mark(ok: bool) -> str:
@@ -67,7 +69,7 @@ def print_run(r: dict, full: bool) -> None:
     print(f"Q: {case['question']}")
     if case.get("context"):
         print(f"Signed in: {case['context']}")
-    print(f"Expected answer: {case['expected']}")
+    print(f"Expected answer: {expected_text(case)}")
     print(f"Expected tools:  {case['expected_tools'] or '(none)'}")
 
     print("\nSteps:")
@@ -81,12 +83,16 @@ def print_run(r: dict, full: bool) -> None:
     if r["error"]:
         print(f"  !! {short(r['error'], full)}")
 
-    print(f"\nAnswer: {short(r['answer'], full) or '(none)'}")
+    a = r.get("structured")
+    if a:
+        print(f"\nAnswer: outcome={a['outcome']}  value={a['value']!r}\n  reply: {short(a['reply'], full)}")
+    else:
+        print(f"\nAnswer: {short(r['answer'], full) or '(none: never returned an Answer)'}")
 
     print(f"\nChecks: answer {mark(scores['answer_correct'])}  "
           f"tools {mark(scores['tools_correct'])}  evidence {mark(scores['evidence_correct'])}"
           f"  | llm calls {r['llm_calls']}  tokens {r['tokens']}"
-          + (f"  repeats {scores['repeated_calls']}" if scores["repeated_calls"] else ""))
+          + (f"  tool errors {scores['tool_errors']}" if scores.get("tool_errors") else ""))
     if not scores["tools_correct"]:
         called = [c["tool"] for c in r["calls"]]
         print(f"  tools:    expected {case['expected_tools']}, called {called}")
@@ -99,9 +105,9 @@ def print_run(r: dict, full: bool) -> None:
                   f"{item['number']} (±0.01)")
         else:
             print(f"  evidence: {item['tool']} output should contain {item['contains']!r}")
-    if not scores["answer_correct"] and "accept_any" in case:
-        print(f"  answer:   needs one of {case['accept_any'][:5]}..."
-              + (f" and must not match /{case['reject_pattern']}/" if case.get("reject_pattern") else ""))
+    if not scores["answer_correct"] and "structured" in r:  # legacy runs were scored on free text
+        print(f"  answer:   needs {expected_text(case)}"
+              + (f", and value/reply must not match /{case['reject_pattern']}/" if case.get("reject_pattern") else ""))
 
 
 #  command line 

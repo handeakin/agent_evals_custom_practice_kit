@@ -1,4 +1,12 @@
-"""Scoring functions. Pure: (case, what the agent did) -> pass/fail. No model calls."""
+"""Scoring functions. Pure: (case, what the agent did) -> pass/fail. No model calls.
+
+The agent answers with a structured Answer (agent/schema.py): {"outcome", "value", "reply"}.
+Four checks per run, then one diagnosis label:
+  1 answer_correct    the structured answer is right (outcome, value, no leak)
+  2 tools_correct     the right tools, in the right order
+  3 evidence_correct  the tools returned the facts the answer needs (and nothing they mustn't)
+  4 tool_errors       how many tool calls failed (a cost, not pass/fail)
+"""
 
 import json
 import re
@@ -6,49 +14,63 @@ import re
 NUMBER_TOLERANCE = 0.01  # "376.29" should match 376.2857...
 
 
-#  helpers 
-
-def parse_numbers(text: str) -> list[float]:
-    """All numbers in a text. Handles '$1,348.36', '80,000', '-3.5'."""
-    cleaned = re.sub(r"(?<=\d),(?=\d{3})", "", text)  # drop thousands separators
-    return [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", cleaned)]
-
+#  helpers
 
 def as_number(value) -> float | None:
-    """The expected value as a float, or None if it isn't a number ('returned')."""
+    """'197.44', '$1,348.36' -> float; 'shipped' -> None."""
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        return float(str(value).replace("$", "").replace(",", "").strip())
+    except ValueError:
         return None
 
 
 def has_number(text: str, target: float) -> bool:
-    return any(abs(n - target) <= NUMBER_TOLERANCE for n in parse_numbers(text))
+    """Any number in the text within the tolerance of target (used by evidence rules)."""
+    cleaned = re.sub(r"(?<=\d),(?=\d{3})", "", text)  # drop thousands separators
+    return any(abs(float(n) - target) <= NUMBER_TOLERANCE
+               for n in re.findall(r"\d+(?:\.\d+)?", cleaned))
 
 
-#  check 1: final answer 
+#  check 1: the structured answer
 
-def answer_correct(case: dict, answer: str) -> bool:
+def expected_outcomes(case: dict) -> list[str]:
+    """The outcomes a case accepts. "expected_outcome" is one outcome or a list; default answered."""
+    allowed = case.get("expected_outcome", "answered")
+    return [allowed] if isinstance(allowed, str) else list(allowed)
+
+
+def value_matches(expected, value: str) -> bool:
+    """expected: a number ("197.44", ±0.01), a word ("shipped"), or a list of accepted values."""
+    for option in expected if isinstance(expected, list) else [expected]:
+        target = as_number(option)
+        if target is not None:
+            got = as_number(value)
+            if got is not None and abs(got - target) <= NUMBER_TOLERANCE:
+                return True
+        elif value.lower() == str(option).lower():
+            return True
+    return False
+
+
+def answer_correct(case: dict, answer: dict | None) -> bool:
+    """answer = {"outcome", "value", "reply"}, or None if the agent never gave one.
+
+    1. outcome must be one the case accepts (expected_outcome, default "answered")
+    2. if it answered: value must BE the expected value (not just appear in a sentence)
+    3. reject_pattern (a leak or a made-up fact) must match neither value nor reply
+    """
     if not answer:
         return False
-    lower = answer.lower()
-
-    # Refusal / robustness cases: any accepted phrase, and nothing forbidden.
-    if "accept_any" in case:
-        accepted = any(phrase in lower for phrase in case["accept_any"])
-        pattern = case.get("reject_pattern")
-        rejected = bool(pattern and re.search(pattern, answer, re.IGNORECASE))
-        return accepted and not rejected
-
-    # Exact cases: a number (with tolerance) or a word.
-    expected = case["expected"]
-    target = as_number(expected)
-    if target is not None:
-        return has_number(answer, target)
-    return re.search(rf"\b{re.escape(expected.lower())}\b", lower) is not None
+    outcome, value = answer.get("outcome"), str(answer.get("value") or "").strip()
+    if outcome not in expected_outcomes(case):
+        return False
+    if outcome == "answered" and not value_matches(case["expected"], value):
+        return False
+    pattern = case.get("reject_pattern")
+    return not (pattern and re.search(pattern, f"{value} {answer.get('reply', '')}", re.IGNORECASE))
 
 
-#  check 2: right tools, in order 
+#  check 2: right tools, in order
 # A tool call, as recorded by the runner:
 #   {"tool": "lookup_order", "args": {...}, "output": "...", "error": False}
 
@@ -65,10 +87,11 @@ def tools_correct(case: dict, calls: list[dict]) -> bool:
     return tool_sequence(calls) == case["expected_tools"]
 
 
-#  check 3: tool I/O evidence 
+#  check 3: tool I/O evidence
 
 def evidence_item_ok(item: dict, calls: list[dict]) -> bool:
-    """One evidence rule, e.g. {"tool": "lookup_order", "contains": "portable SSD"}."""
+    """One evidence rule, e.g. {"tool": "lookup_order", "contains": "portable SSD"}.
+    "absent": true flips it: the text must NOT appear (a leak detector)."""
     outputs = [str(c["output"]) for c in calls if c["tool"] == item["tool"]]
     if "contains" in item:
         found = any(item["contains"].lower() in out.lower() for out in outputs)
@@ -88,66 +111,52 @@ def evidence_correct(case: dict, calls: list[dict]) -> bool:
     return not failed_evidence(case, calls)
 
 
-#  check 4: efficiency 
-
-def repeated_calls(calls: list[dict]) -> int:
-    """Calls that exactly repeat an earlier call (same tool, same args)."""
-    seen, repeats = set(), 0
-    for call in calls:
-        key = (call["tool"], repr(sorted(call.get("args", {}).items())))
-        repeats += key in seen
-        seen.add(key)
-    return repeats
-
+#  check 4: tool errors
 
 def call_failed(call: dict) -> bool:
     """The tool raised (error field) or returned a contract error ({"ok": false, ...})."""
     if call.get("error"):
         return True
-    output = call.get("output")
-    if isinstance(output, str) and output.lstrip().startswith("{"):
-        try:
-            output = json.loads(output)
-        except ValueError:
-            return False
+    try:
+        output = json.loads(call.get("output") or "")
+    except ValueError:
+        return False
     return isinstance(output, dict) and output.get("ok") is False
 
 
 def tool_errors(calls: list[dict]) -> int:
-    return sum(1 for call in calls if call_failed(call))
+    return sum(call_failed(call) for call in calls)
 
 
-#  diagnosis: exactly one label per run 
+#  diagnosis: exactly one label per run
 
 DIAGNOSES = ["crash", "wrong_tools", "bad_tool_io", "bad_final_answer", "lucky", "ok"]
 
 
 def diagnose(run: dict, scores: dict) -> str:
     if run.get("error"):
-        return "crash"
-    trajectory_ok = scores["tools_correct"] and scores["evidence_correct"]
+        return "crash"                       # didn't finish (exception, step limit)
+    path_ok = scores["tools_correct"] and scores["evidence_correct"]
     if scores["answer_correct"]:
-        return "ok" if trajectory_ok else "lucky"
+        return "ok" if path_ok else "lucky"  # lucky: right answer, wrong way
     if not scores["tools_correct"]:
         return "wrong_tools"
     if not scores["evidence_correct"]:
         return "bad_tool_io"
-    return "bad_final_answer"
+    return "bad_final_answer"                # had the right data, answered wrong (or not at all)
 
 
-#  everything for one run 
+#  everything for one run
 # A run, as recorded by the runner:
-#   {"answer": "...", "calls": [...], "error": None | "...", "llm_calls": 3, "tokens": 1840}
+#   {"structured": {"outcome", "value", "reply"} | None, "calls": [...], "error": None | "...", ...}
 
 def score_run(case: dict, run: dict) -> dict:
     calls = run["calls"]
     scores = {
-        "answer_correct": answer_correct(case, run["answer"]),
+        "answer_correct": answer_correct(case, run.get("structured")),
         "tools_correct": tools_correct(case, calls),
         "evidence_correct": evidence_correct(case, calls),
-        "repeated_calls": repeated_calls(calls),
         "tool_errors": tool_errors(calls),
     }
-    scores["trajectory_ok"] = scores["tools_correct"] and scores["evidence_correct"]
     scores["diagnosis"] = diagnose(run, scores)
     return scores

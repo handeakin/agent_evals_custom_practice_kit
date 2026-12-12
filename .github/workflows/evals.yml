@@ -1,27 +1,28 @@
 # Check committed eval results, refresh LOG.md, and publish. No model calls, no API key.
 #
 # You run the evals locally and commit results/<label>.json. This workflow then:
+#   0. runs the unit tests (tests/: scoring rules, dataset format, compare/gate, LOG.md generation)
 #   1. checks each new/changed results file is FRESH (made with the code and dataset in this commit)
-#   2. GATES it against its reference run (from LOG.md, else the EVAL_REFERENCE variable):
+#   2. GATES it against its reference run (its "before" in experiments.yaml, else EVAL_REFERENCE):
 #      fails on broken cases, an accuracy drop beyond noise, or runs that aren't comparable
 #   3. refreshes LOG.md (python -m eval.log)
 #   4. publishes: job summary, PR comment, artifact; on main, commits the refreshed LOG.md
 #
 # Optional: Settings -> Secrets and variables -> Actions -> Variables -> EVAL_REFERENCE
-# (default reference for results not listed in LOG.md; default: gemma-v1-contract)
+# (default reference for results not listed in experiments.yaml; default: gemma-v1-contract)
 
 name: Evals
 
 on:
   pull_request:
-    paths: ["results/**", "agent/**", "db/**", "dataset/**", "eval/**", "LOG.md"]
+    paths: ["results/**", "agent/**", "db/**", "dataset/**", "eval/**", "tests/**", "experiments.yaml", "LOG.md"]
   push:
     branches: [main]
-    paths: ["results/**", "agent/**", "db/**", "dataset/**", "eval/**", "LOG.md"]
+    paths: ["results/**", "agent/**", "db/**", "dataset/**", "eval/**", "tests/**", "experiments.yaml", "LOG.md"]
   workflow_dispatch:
     inputs:
       check_all:
-        description: "Check every results file named in LOG.md (not just changed ones)"
+        description: "Check every results file named in experiments.yaml (not just changed ones)"
         type: boolean
         default: false
 
@@ -45,10 +46,15 @@ jobs:
         with:
           fetch-depth: 0   # needed to see which files changed
 
-      # The check uses the standard library only: no uv sync, no agent dependencies.
+      # The checks need only PyYAML and pytest: no uv sync, no agent or model dependencies.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - run: pip install pyyaml pytest
+
+      - name: Unit tests
+        run: python -m pytest -q
 
       - name: Find new or changed results
         id: changed
@@ -58,7 +64,7 @@ jobs:
         run: |
           if [ "$CHECK_ALL" = "true" ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE" 2>/dev/null; then
             echo "args=--all" >> "$GITHUB_OUTPUT"
-            echo "Checking every results file named in LOG.md."
+            echo "Checking every results file named in experiments.yaml."
             exit 0
           fi
           files=$(git diff --name-only --diff-filter=AM "$BASE" HEAD -- 'results/*.json' | tr '\n' ' ')
