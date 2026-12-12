@@ -54,7 +54,7 @@ coverage.xml
 # results/*.json are committed: CI compares against them and LOG.md is built from them.
 # Smoke tests and backups are not.
 results/smoke*.json
-results/*.before-retry.json
+results/*.before-*.json
 outputs/
 *.log
 

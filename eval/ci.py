@@ -39,6 +39,23 @@ def references_from_log(log: Path) -> dict[str, str]:
     return refs
 
 
+def baselines_from_log(log: Path) -> set[str]:
+    """Labels LOG.md names as a baseline: the auto:baseline block, and changes rows without '->'."""
+    labels = set()
+    if not log.exists():
+        return labels
+    for m in BLOCK.finditer(log.read_text()):
+        kind, spec = m.group(2), m.group(3)
+        if kind == "baseline" and spec.strip():
+            labels.add(spec.split()[0])
+        elif kind == "changes":
+            for line in spec_lines(spec):
+                pos, _ = parse_cells(line)
+                if len(pos) > 1 and "->" not in pos[1]:
+                    labels.add(pos[1].strip())
+    return labels
+
+
 def freshness(config: dict) -> tuple[str, str]:
     """("ok" | "stale" | "unknown", message)"""
     saved_code, saved_data = config.get("code_hash"), config.get("dataset_hash")
@@ -54,7 +71,8 @@ def freshness(config: dict) -> tuple[str, str]:
     return "ok", "matches the current code and dataset"
 
 
-def check(path: Path, refs: dict[str, str], default_ref: str | None) -> tuple[bool, str]:
+def check(path: Path, refs: dict[str, str], default_ref: str | None,
+          baselines: set[str] = frozenset()) -> tuple[bool, str]:
     """(passed, markdown report) for one results file."""
     data = json.loads(path.read_text())
     label = data["config"]["label"]
@@ -65,6 +83,11 @@ def check(path: Path, refs: dict[str, str], default_ref: str | None) -> tuple[bo
     icon = {"ok": "✅", "stale": "❌", "unknown": "⚠️"}[status]
     lines.append(f"- Fresh: {icon} {message}")
     passed &= status != "stale"
+
+    if label in baselines and label not in refs:
+        # A baseline is the starting point: gating it against a later, better run always "fails".
+        lines.append("- Gate: ⚠️ skipped (baseline in LOG.md: nothing earlier to compare with)")
+        return passed, "\n".join(lines)
 
     ref = refs.get(label) or default_ref
     ref_path = RESULTS / f"{ref}.json" if ref else None
@@ -113,13 +136,14 @@ def main() -> None:
     if args.all:
         files += [RESULTS / f"{label}.json" for label in refs if (RESULTS / f"{label}.json").exists()]
     files = [f for f in dict.fromkeys(files) if f.exists()
-             and not f.name.startswith("smoke") and not f.name.endswith(".before-retry.json")]
+             and not f.name.startswith("smoke") and ".before-" not in f.name]
 
     if not files:
         report = "No new or changed results files to check."
         passed = True
     else:
-        results = [check(f, refs, args.default_reference) for f in files]
+        baselines = baselines_from_log(LOG)
+        results = [check(f, refs, args.default_reference, baselines) for f in files]
         passed = all(ok for ok, _ in results)
         report = "\n\n".join(text for _, text in results)
     report = f"## Eval results check: {'✅ PASS' if passed else '❌ FAIL'}\n\n{report}\n"

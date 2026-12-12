@@ -33,7 +33,7 @@ from collections import Counter
 from pathlib import Path
 
 from eval.compare import per_case
-from eval.metrics import DIAGNOSES, failed_evidence
+from eval.metrics import DIAGNOSES, call_failed, failed_evidence
 
 ROOT = Path(__file__).parent.parent
 RESULTS = ROOT / "results"
@@ -206,6 +206,21 @@ def render_changes(spec: str, ctx: dict) -> str:
     return header + "".join("| " + " | ".join(r) + " |\n" for r in rows)
 
 
+def failed_tools(d: dict) -> str:
+    """'search_docs not_found: 27' -- which tools failed, and how (raised = an exception)."""
+    counts = Counter()
+    for rec in d["records"]:
+        for call in rec.get("calls", []):
+            if call_failed(call):
+                kind = "raised"
+                try:
+                    kind = json.loads(call["output"])["error"]["type"]
+                except (TypeError, ValueError, KeyError):
+                    pass
+                counts[f"{call['tool']} {kind}"] += 1
+    return ", ".join(f"{k}: {n}" for k, n in counts.most_common()) or "none"
+
+
 def render_facts(spec: str, ctx: dict) -> str:
     """Raw facts per change, as material for the write-up. Conclusions are yours to write."""
     pairs = ctx.get("pairs", [])
@@ -225,6 +240,8 @@ def render_facts(spec: str, ctx: dict) -> str:
         if errs:
             out.append("- Errors: " + ", ".join(f"{e} {sa['errors'].get(e, 0)}→{sb['errors'].get(e, 0)}"
                                                  for e in errs) + "\n")
+        out.append(f"- Tool errors per case: {sa['tool_errors_per_case']:.2f} → {sb['tool_errors_per_case']:.2f}"
+                   f" (after: {failed_tools(b)})\n")
         out.append(f"- LLM calls per case (all runs): {sa['llm_calls_per_case']:.2f} → "
                    f"{sb['llm_calls_per_case']:.2f}; tokens per case (all runs): "
                    f"{sa['tokens_per_case']:.0f} → {sb['tokens_per_case']:.0f}\n")

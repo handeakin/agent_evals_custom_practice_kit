@@ -279,6 +279,9 @@ uv run --env-file .env python -m eval.main --dataset dev --runs 3 --label baseli
 # Rerun only the runs that failed with API errors (rate limit, 500s); keeps the rest
 uv run --env-file .env python -m eval.main --label baseline --retry-api-errors --workers 2
 
+# Re-score saved runs after changing eval/metrics.py (no model calls, no API key)
+uv run python -m eval.main --label baseline --rescore
+
 # Evaluate a new prompt version (add "v1" to PROMPTS in agent/main.py first)
 PROMPT=v1 uv run --env-file .env python -m eval.main --dataset dev --runs 3 --label v1-strict-ids
 
@@ -302,6 +305,7 @@ uv run --env-file .env python -m agent.main "Total for ORD-1010 with tax?"
 | `--ids` | all | Only these case ids, comma-separated |
 | `--max-retries` | `5` | Retries per run on rate limit / server errors |
 | `--retry-api-errors` | off | Rerun only the API-error runs in `results/<label>.json` |
+| `--rescore` | off | Re-score `results/<label>.json` with the current metrics. Keeps answers, calls and config; backup in `<label>.before-rescore.json` |
 
 ---
 
