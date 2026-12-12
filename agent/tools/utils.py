@@ -22,7 +22,7 @@ def _safe_math(node):
     raise ValueError("unsupported expression")
 
 @tool
-def calculator(expression: str) -> float:
+def evaluate(expression: str) -> float:
     """Calculate arithmetic with + - * / and parentheses, e.g. "2 * 94.02 * (1 + 0.05)".
     Write numbers without thousands separators: 1250, not 1,250."""
     if not re.fullmatch(r"[\d.+\-*/() ]+", expression) or "**" in expression:

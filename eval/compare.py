@@ -143,6 +143,24 @@ def print_cases(a: dict, b: dict, show_all: bool) -> None:
     if fixed or broken:
         ids = ",".join(fixed + broken)
         print(f"Read them: python -m eval.trajectory {b['config']['label']} --id {ids}")
+    return broken
+
+
+# ---------- gate: pass/fail for CI ----------
+
+def gate(a: dict, b: dict, broken: list[str], comparable: bool) -> list[str]:
+    """Reasons to fail. Empty list = the change is safe to keep."""
+    sa, sb = a["summary"], b["summary"]
+    noise = max(sa["answer_correct_stdev"], sb["answer_correct_stdev"])
+    drop = sa["answer_correct_mean"] - sb["answer_correct_mean"]
+    reasons = []
+    if not comparable:
+        reasons.append("the runs aren't comparable (settings differ or API errors), see the !! lines")
+    if broken:
+        reasons.append(f"{len(broken)} case(s) broke: {', '.join(broken)}")
+    if drop > noise:
+        reasons.append(f"answer correct dropped {100 * drop:.1f} pts, more than the noise ({100 * noise:.1f})")
+    return reasons
 
 
 # ---------- command line ----------
@@ -154,18 +172,28 @@ def main() -> None:
     parser.add_argument("after", help="results/<label>.json of the run with your change")
     parser.add_argument("--all-cases", action="store_true",
                         help="also list cases whose diagnoses changed but didn't flip pass/fail")
+    parser.add_argument("--gate", action="store_true",
+                        help="exit with code 1 if a case broke, accuracy dropped beyond noise, "
+                             "or the runs aren't comparable (for CI)")
     args = parser.parse_args()
 
     a, b = load(args.before), load(args.after)
     ca, cb = a["config"], b["config"]
     print(f"before: {ca['label']:<20} prompt={ca['prompt']}  model={ca['model']}  {ca['time']}")
     print(f"after:  {cb['label']:<20} prompt={cb['prompt']}  model={cb['model']}  {cb['time']}")
-    if check_config(a, b):
+    comparable = check_config(a, b)
+    if comparable:
         print("Settings match (dataset, model, max_steps, temperature).")
 
     print_metrics(a, b)
     print_diagnosis(a, b)
-    print_cases(a, b, args.all_cases)
+    broken = print_cases(a, b, args.all_cases)
+
+    if args.gate:
+        reasons = gate(a, b, broken, comparable)
+        print("\nGATE: " + ("PASS" if not reasons else "FAIL\n  - " + "\n  - ".join(reasons)))
+        if reasons:
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":
